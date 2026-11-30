@@ -87,7 +87,7 @@ def find_padrip(text, terms):
         hit = find_profanity(t, terms) or next((m.group(0) for p in PADRIP_PATTERNS for m in [p.search(t)] if m), None)
         if hit:
             return hit
-    return None
+    return find_mixed(text, terms)
 
 
 # ---- 숨은 욕 찾기: 변형을 정리한 글(reveal)을 사전과 비교한다
@@ -97,13 +97,18 @@ _HAS_KO = re.compile("[가-힣ㄱ-ㅎㅏ-ㅣ]")
 _REPEAT = re.compile(r"(.)\1+")
 
 
+_Y_BASE = {2: 0, 3: 1, 6: 4, 7: 5, 12: 8, 17: 13}   # ㅑ->ㅏ ㅒ->ㅐ ㅕ->ㅓ ㅖ->ㅔ ㅛ->ㅗ ㅠ->ㅜ (늘일 때 같은 소리로 봄)
+
+
 def _merge_elongation(t):
-    """늘인 소리 줄이기: 받침 없는 글자 뒤에 같은 모음의 'ㅇ' 글자가 오면 합친다 (부우웅 -> 붕, 시이인 -> 신)."""
+    """늘인 소리 줄이기: 받침 없는 글자 뒤에 같은(비슷한) 모음의 'ㅇ' 글자가 오면 합친다
+    (부우웅 -> 붕, 시이인 -> 신, 슈우발 -> 슈발)."""
     out = []
     for c in t:
         if out and "가" <= out[-1] <= "힣" and "가" <= c <= "힣":
             a, b = ord(out[-1]) - _S_BASE, ord(c) - _S_BASE
-            if a % 28 == 0 and b // 588 == 11 and (a // 28) % 21 == (b // 28) % 21:
+            va, vb = (a // 28) % 21, (b // 28) % 21
+            if a % 28 == 0 and b // 588 == 11 and _Y_BASE.get(va, va) == _Y_BASE.get(vb, vb):
                 out[-1] = chr(_S_BASE + a + b % 28)
                 continue
         out.append(c)
@@ -135,9 +140,51 @@ def reveal(text):
     return " ".join(out)
 
 
+# ---- 글자와 초성 섞어 쓰기 (병ㅅ, ㅅ발, 씨ㅂ). 단어 전체를 초성으로 바꾸지 않는다 ('수박'이 'ㅅㅂ'으로 걸리지 않게)
+_CHO = "ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ"
+_PLAIN = {"ㄲ": "ㄱ", "ㄸ": "ㄷ", "ㅃ": "ㅂ", "ㅆ": "ㅅ", "ㅉ": "ㅈ"}      # 된소리는 예사소리 초성으로 써도 같은 걸로
+_SYL = re.compile("[가-힣]")
+_CONS = re.compile("[ㄱ-ㅎ]")
+_WEAK = {"개"}                                   # 너무 흔한 앞글자: 이것 + 낱자 하나(개ㄱ)로는 욕으로 안 봄
+_mixed_cache = {}
+
+
+def _mixed_patterns(terms):
+    key = id(terms)
+    if key not in _mixed_cache:
+        pats = []
+        for w in terms:
+            if len(w) >= 2 and all("가" <= c <= "힣" for c in w):       # 음절로만 된 욕만 (ㅂㅅ 같은 건 이미 사전에 있음)
+                parts = []
+                for c in w:
+                    cho = _CHO[(ord(c) - _S_BASE) // 588]
+                    alts = {c, cho, _PLAIN.get(cho, cho)}
+                    parts.append("(?:" + "|".join(sorted(alts)) + ")")
+                pats.append((w, re.compile("".join(parts))))
+        _mixed_cache[key] = (terms, pats)                 # terms 를 같이 잡아 둬서 id 가 재사용되지 않게
+    return _mixed_cache[key][1]
+
+
+def find_mixed(text, terms):
+    """한 단어 안에 음절과 자음 낱자가 섞여 있을 때, 욕의 글자 자리마다 원래 글자나 그 초성이 온 형태를 찾는다.
+    남은 음절은 욕의 글자와 정확히 같아야 한다 (병ㅅ·ㅂ신 -> 병신, 수박ㄱㄱ 은 안 걸림)."""
+    for tok in reveal(text).split():
+        if not (_SYL.search(tok) and _CONS.search(tok)):
+            continue
+        for w, pat in _mixed_patterns(terms):
+            for m in pat.finditer(tok):
+                g = m.group(0)
+                if not (_SYL.search(g) and _CONS.search(g)):      # 섞인 부분이어야 함 (ㄱㄱ 만으로는 안 됨)
+                    continue
+                if len(g) == 2 and _SYL.search(g).group(0) in _WEAK:   # '개ㄱㄱ'(개 고고) 같은 말은 넘김
+                    continue
+                return w
+    return None
+
+
 def find_hidden(text, terms):
     """원문에는 없지만 변형을 정리하면 나오는 욕 (없으면 None)."""
-    return find_profanity(reveal(text), terms)
+    return find_profanity(reveal(text), terms) or find_mixed(text, terms)
 
 
 def strip_profanity(text, terms):
