@@ -6,7 +6,9 @@ device: auto                               # auto = GPU 있으면 cuda, 없으�
 # 화면에 보이는 문구
 notice_rewrite: "-# ⚠️ 비속어가 감지되었습니다! 순화된 메시지입니다"
 notice_block: "⚠️ {mention} 비속어가 감지되어 삭제되었습니다!"
+notice_block_file: "⚠️ {mention} 첨부 파일에 비속어가 감지되어 삭제되었습니다!"
 notice_block_seconds: 5                    # 삭제 안내를 몇 초 뒤에 지울지
+max_attach_bytes: 100000                   # 텍스트 첨부파일(.txt 등)은 이 크기까지 읽어서 사전 검사 (모델은 안 씀)
 webhook_name: 순화봇                        # 채널마다 만드는 웹후크 이름
 
 # 처리

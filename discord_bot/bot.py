@@ -29,12 +29,15 @@ BOT_DIR = Path(__file__).resolve().parent
 ROOT = BOT_DIR.parent
 sys.path.insert(0, str(ROOT / "src"))
 
+from profanity import find_hidden, find_padrip, find_profanity  # noqa: E402  (src 경로를 넣은 뒤에 불러온다)
+
 log = logging.getLogger("bot")
 
 _SENT_SEP = r"(?<=[.!?…~])\s+"        # 문장 끝 뒤의 공백
 # 모델에 넣지 않고 그대로 두는 부분: 코드, 링크, 커스텀 이모지, 멘션, 타임스탬프
 _PROTECTED = re.compile(r"```.*?```|`[^`\n]+`|https?://\S+|www\.\S+|<a?:\w+:\d+>|<@[!&]?\d+>|<#\d+>|<t:\d+(?::\w)?>",
                         re.S)
+_CODE = re.compile(r"(```|`)(.*)\1", re.S)                       # 코드: (백틱, 안의 글)
 
 
 # ---------------------------------------------------------------- 글 다루기 (discord 객체 없이 테스트 가능)
@@ -96,15 +99,26 @@ def _split_plain(text, max_chars):
     return out
 
 
-def split_text(text, max_chars):
+def _append_sep(out, sep):
+    p, s = out[-1]
+    out[-1] = (p, s + sep)
+
+
+def split_text(text, max_chars, is_bad=None):
     """메시지를 모델에 넣을 조각으로. [(조각, 뒤 구분자)] 를 이어 붙이면 원문이 된다.
     링크·이모지·멘션·코드는 구분자에 넣어서 모델이 건드리지 않게 하고,
-    나머지 글은 줄 → 문장 단위로 나눈다 (모델은 한 문장, 200자 이하로 학습함)."""
+    나머지 글은 줄 → 문장 단위로 나눈다 (모델은 한 문장, 200자 이하로 학습함).
+    is_bad(글) 이 참인 코드(`시발`)는 백틱만 구분자로 두고 안의 글을 순화한다 (코드로 감싸 검사 피하기 막기)."""
     out, pos = [], 0
     for m in _PROTECTED.finditer(text):
         out += _split_plain(text[pos:m.start()], max_chars)
-        p, s = out[-1]
-        out[-1] = (p, s + m.group(0))
+        code = _CODE.fullmatch(m.group(0))
+        if code and is_bad and is_bad(code.group(2)):
+            _append_sep(out, code.group(1))
+            out += _split_plain(code.group(2), max_chars)
+            _append_sep(out, code.group(1))
+        else:
+            _append_sep(out, m.group(0))
         pos = m.end()
     return out + _split_plain(text[pos:], max_chars)
 
@@ -141,6 +155,18 @@ def fit(text, extra_len, limit=2000):
 def snapshots(m):
     """전달(Forward)된 메시지의 원본 사본들 (discord.py 2.5+). 없으면 빈 목록."""
     return list(getattr(m, "message_snapshots", None) or [])
+
+
+def all_attachments(m):
+    """메시지 첨부파일 + 전달된 원본의 첨부파일."""
+    return list(m.attachments) + [a for sn in snapshots(m) for a in (getattr(sn, "attachments", None) or [])]
+
+
+_TEXT_EXT = (".txt", ".md", ".log", ".csv", ".json")
+
+
+def is_text_attachment(a):
+    return (a.content_type or "").startswith("text/") or (a.filename or "").lower().endswith(_TEXT_EXT)
 
 
 def is_forward(m):
@@ -208,8 +234,16 @@ class RefineBot(discord.Client):
 
     # ------------------------------------------------------------ 메시지 받기
 
+    def is_bad(self, text):
+        """사전·숨은 욕·패드립 검사 (모델 없이). 코드로 감싼 글을 순화할지 정할 때 쓴다."""
+        terms = getattr(self.mod, "terms", [])
+        return bool(find_profanity(text, terms) or find_hidden(text, terms)
+                    or find_padrip(text, getattr(self.mod, "padrip", [])))
+
     def should_check(self, m: discord.Message):
-        if m.guild is None or m.author.bot or m.webhook_id or not message_text(m).strip():
+        if m.guild is None or m.author.bot or m.webhook_id:
+            return False
+        if not message_text(m).strip() and not any(is_text_attachment(a) for a in all_attachments(m)):
             return False
         if m.type not in (discord.MessageType.default, discord.MessageType.reply):
             return False
@@ -252,11 +286,31 @@ class RefineBot(discord.Client):
             except Exception:
                 log.exception("메시지 처리 실패")
 
+    async def attachment_text(self, m):
+        """텍스트 첨부파일(.txt 등, 2000자 넘는 메시지가 바뀐 message.txt 포함)의 내용. 큰 파일은 건너뛴다."""
+        out = []
+        for a in all_attachments(m):
+            if not is_text_attachment(a) or a.size > self.cfg.get("max_attach_bytes", 100_000):
+                continue
+            try:
+                out.append((await a.read()).decode("utf-8", errors="ignore"))
+            except discord.HTTPException as e:
+                log.warning("첨부파일 읽기 실패: %r", e)
+        return "\n".join(out)
+
     async def process(self, messages):
-        jobs, flat = [], []
+        jobs, flat, tasks = [], [], []
         for m in messages:
+            # 텍스트 파일은 길 수 있어서 모델 없이 사전·숨은 욕·패드립만 검사하고, 걸리면 메시지째 지운다
+            ftext = await self.attachment_text(m)
+            if ftext and self.is_bad(ftext):
+                log.info("block 첨부파일")
+                tasks.append(self.remove(m, self.cfg.get("notice_block_file")))
+                continue
             text = message_text(m)
-            pieces = split_text(text, self.cfg.get("max_chars", 200))
+            if not text.strip():                      # 깨끗한 파일만 있는 메시지
+                continue
+            pieces = split_text(text, self.cfg.get("max_chars", 200), self.is_bad)
             jobs.append((m, text, pieces))
             flat += [p.strip() for p, _ in pieces if p.strip()]
 
@@ -264,7 +318,7 @@ class RefineBot(discord.Client):
         decs = await asyncio.get_running_loop().run_in_executor(self.executor, self.mod.decide, flat) if flat else []
         elapsed = time.perf_counter() - t0
 
-        it, tasks = iter(decs), []
+        it = iter(decs)
         for m, text, pieces in jobs:
             pd = [next(it) if p.strip() else None for p, _ in pieces]
             action, out = combine(pieces, pd)
@@ -282,8 +336,7 @@ class RefineBot(discord.Client):
     async def repost(self, m: discord.Message, text):
         """원본을 지우고 작성자 이름·프로필로 순화문을 다시 올린다."""
         files, files_failed = [], False
-        attachments = list(m.attachments) + [a for sn in snapshots(m) for a in (getattr(sn, "attachments", None) or [])]
-        for a in attachments:                         # 지우기 전에 첨부파일을 받아 둔다 (전달된 원본의 첨부 포함)
+        for a in all_attachments(m):                  # 지우기 전에 첨부파일을 받아 둔다 (전달된 원본의 첨부 포함)
             try:
                 files.append(await a.to_file())
             except discord.HTTPException:
@@ -296,9 +349,9 @@ class RefineBot(discord.Client):
             log.warning("다시 올리기 실패: %r", e)
             await self._notice(m)
 
-    async def remove(self, m: discord.Message):
+    async def remove(self, m: discord.Message, notice=None):
         if await self._delete(m):
-            await self._notice(m)
+            await self._notice(m, notice)
 
     async def _delete(self, m):
         try:
@@ -310,9 +363,9 @@ class RefineBot(discord.Client):
             log.warning("메시지 삭제 권한 없음: #%s", m.channel)
             return False
 
-    async def _notice(self, m):
+    async def _notice(self, m, notice=None):
         try:
-            await m.channel.send(self.cfg["notice_block"].format(mention=m.author.mention),
+            await m.channel.send((notice or self.cfg["notice_block"]).format(mention=m.author.mention),
                                  delete_after=self.cfg.get("notice_block_seconds", 5))
         except discord.HTTPException as e:
             log.warning("삭제 안내 실패: %r", e)
