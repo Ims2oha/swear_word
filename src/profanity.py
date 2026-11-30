@@ -21,7 +21,15 @@ AMBIGUOUS_INSULT = ["쓰레기들", "쓰레기 같은", "쓰레기같은", "쓰�
 # 욕설 문자열을 품은 일반 단어. 검사 전에 지운다 (게이머의 '게이', 불이 꺼져의 '꺼져' 등)
 BENIGN = ["게이머", "게이밍", "게이트", "게이지", "새끼손가락", "걸레질", "영향을 미친", "미친다",
           "시발점", "졸라맨", "졸라서", "졸라대", "졸라 대",
-          "불이 꺼져", "불 꺼져", "화면이 꺼져", "전원이 꺼져", "꺼져 있", "꺼져서", "꺼져버", "다 뒤져", "뒤져 봤", "뒤져봤"]
+          "불이 꺼져", "불 꺼져", "화면이 꺼져", "전원이 꺼져", "꺼져 있", "꺼져서", "꺼져버", "다 뒤져", "뒤져 봤", "뒤져봤",
+          "애비뉴", "에미넴", "에미레이트", "미니미"]
+
+# 패드립(부모·가족 욕): 봇은 순화하지 않고 바로 지운다. lexicon.tsv 의 padrip 분류 + 아래 규칙
+_PARENT = "(?:엄마|어머니|엄니|애미|에미|아빠|아버지|애비|부모)"
+PADRIP_PATTERNS = [re.compile(p) for p in [
+    r"니엄(?!마)",                                   # '니엄'은 패드립, '니엄마'는 평범한 말일 수 있음
+    rf"{_PARENT}\s*(?:창녀|창년|걸레)", rf"(?:창녀|창년|걸레)\s*(?:같은\s*)?{_PARENT}",
+]]
 
 
 def profanity_terms(lexicon_path):
@@ -63,6 +71,70 @@ def looks_obfuscated(text):
             or len(_SYM.findall(text)) >= 2
             or bool(_LATIN_HANGUL.search(text))
             or bool(_HAN.search(text)))
+
+
+def padrip_terms(lexicon_path):
+    lex = load_lexicon(lexicon_path)
+    return sorted({t for w, _, v in lex.get("padrip", []) for t in [w, *v]}, key=lambda t: (-len(t), t))
+
+
+def find_padrip(text, terms):
+    """패드립 (원문과 변형을 정리한 글 둘 다 본다). 없으면 None."""
+    for t in (text, reveal(text)):
+        hit = find_profanity(t, terms) or next((m.group(0) for p in PADRIP_PATTERNS for m in [p.search(t)] if m), None)
+        if hit:
+            return hit
+    return None
+
+
+# ---- 숨은 욕 찾기: 변형을 정리한 글(reveal)을 사전과 비교한다
+_S_BASE = 0xAC00
+_KEEP = re.compile("[^가-힣ㄱ-ㅎ]")             # 한글 음절·자음 낱자만 남긴다 (숫자·영어·기호·모음 낱자는 뺌)
+_HAS_KO = re.compile("[가-힣ㄱ-ㅎㅏ-ㅣ]")
+_REPEAT = re.compile(r"(.)\1+")
+
+
+def _merge_elongation(t):
+    """늘인 소리 줄이기: 받침 없는 글자 뒤에 같은 모음의 'ㅇ' 글자가 오면 합친다 (부우웅 -> 붕, 시이인 -> 신)."""
+    out = []
+    for c in t:
+        if out and "가" <= out[-1] <= "힣" and "가" <= c <= "힣":
+            a, b = ord(out[-1]) - _S_BASE, ord(c) - _S_BASE
+            if a % 28 == 0 and b // 588 == 11 and (a // 28) % 21 == (b // 28) % 21:
+                out[-1] = chr(_S_BASE + a + b % 28)
+                continue
+        out.append(c)
+    return "".join(out)
+
+
+def reveal(text):
+    """변형을 정리한 검사용 글. 사람에게 보여 주지 않고 사전 비교에만 쓴다.
+      애21234131미 -> 애미 (한글 사이 숫자·영어·기호 빼기)
+      고 아 새 끼 인 가? -> 고아새끼인가 (한 글자씩 띄운 부분 붙이기. '회의 시 발표'처럼 두 글자 단어 옆은 안 붙임)
+      새ㅐㅐㅐ끼, ㅋㅋ -> 새끼 (모음 낱자·웃음 빼고 반복 줄이기)
+    """
+    toks = []
+    for tok in text.split():
+        t = _KEEP.sub("", tok) if _HAS_KO.search(tok) else ""
+        t = _merge_elongation(_REPEAT.sub(r"\1", re.sub("[ㅋㅎㅇ]", "", t)))   # 웃음·'ㅇ' 낱자는 소리 없는 채움
+        if t:
+            toks.append(t)
+    out, run = [], []
+    for t in toks + [None]:
+        if t is not None and len(t) == 1:
+            run.append(t)
+            continue
+        if run:
+            out.append("".join(run))
+            run = []
+        if t is not None:
+            out.append(t)
+    return " ".join(out)
+
+
+def find_hidden(text, terms):
+    """원문에는 없지만 변형을 정리하면 나오는 욕 (없으면 None)."""
+    return find_profanity(reveal(text), terms)
 
 
 def strip_profanity(text, terms):

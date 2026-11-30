@@ -31,8 +31,10 @@ sys.path.insert(0, str(ROOT / "src"))
 
 log = logging.getLogger("bot")
 
-_CUSTOM_EMOJI = re.compile(r"<a?:(\w+):\d+>")
 _SENT_SEP = r"(?<=[.!?…~])\s+"        # 문장 끝 뒤의 공백
+# 모델에 넣지 않고 그대로 두는 부분: 코드, 링크, 커스텀 이모지, 멘션, 타임스탬프
+_PROTECTED = re.compile(r"```.*?```|`[^`\n]+`|https?://\S+|www\.\S+|<a?:\w+:\d+>|<@[!&]?\d+>|<#\d+>|<t:\d+(?::\w)?>",
+                        re.S)
 
 
 # ---------------------------------------------------------------- 글 다루기 (discord 객체 없이 테스트 가능)
@@ -83,9 +85,7 @@ def _split_line(line, max_chars):
     return res
 
 
-def split_text(text, max_chars):
-    """메시지를 줄 → 문장 단위 조각으로. [(조각, 뒤 구분자)] 를 이어 붙이면 원문이 된다.
-    모델은 한 문장(200자 이하)으로 학습해서, 여러 줄·긴 메시지는 나눠서 순화한다."""
+def _split_plain(text, max_chars):
     out = []
     lines = text.split("\n")
     for li, line in enumerate(lines):
@@ -96,39 +96,33 @@ def split_text(text, max_chars):
     return out
 
 
+def split_text(text, max_chars):
+    """메시지를 모델에 넣을 조각으로. [(조각, 뒤 구분자)] 를 이어 붙이면 원문이 된다.
+    링크·이모지·멘션·코드는 구분자에 넣어서 모델이 건드리지 않게 하고,
+    나머지 글은 줄 → 문장 단위로 나눈다 (모델은 한 문장, 200자 이하로 학습함)."""
+    out, pos = [], 0
+    for m in _PROTECTED.finditer(text):
+        out += _split_plain(text[pos:m.start()], max_chars)
+        p, s = out[-1]
+        out[-1] = (p, s + m.group(0))
+        pos = m.end()
+    return out + _split_plain(text[pos:], max_chars)
+
+
 def combine(pieces, decisions):
-    """조각별 판단 -> (메시지 판단, 보일 글). 하나라도 block 이면 block, 하나라도 rewrite 면 rewrite."""
+    """조각별 판단 -> (메시지 판단, 보일 글). 하나라도 block 이면 block (패드립 포함), 하나라도 rewrite 면 rewrite."""
     acts = {d.action for d in decisions if d}
     action = "block" if "block" in acts else "rewrite" if "rewrite" in acts else "pass"
-    text = "".join((d.output if d and d.action == "rewrite" else p) + sep
+    text = "".join((_keep_space(p, d.output) if d and d.action == "rewrite" else p) + sep
                    for (p, sep), d in zip(pieces, decisions))
     return action, text
 
 
-def protect(content, users=(), roles=(), channels=()):
-    """멘션·커스텀 이모지를 모델이 읽을 수 있는 글로 바꾼다 (<@123> -> @이름, <:smile:123> -> :smile:).
-    (바꾼 글, 되돌림 표) 를 돌려준다. users/roles/channels 는 (id, 이름) 목록."""
-    back = {}
-    for kind, items in (("user", users), ("role", roles), ("channel", channels)):
-        for id_, name in items:
-            raws = {"user": [f"<@{id_}>", f"<@!{id_}>"], "role": [f"<@&{id_}>"], "channel": [f"<#{id_}>"]}[kind]
-            shown = ("#" if kind == "channel" else "@") + name
-            for raw in raws:
-                if raw in content:
-                    content = content.replace(raw, shown)
-                    back[shown] = raws[0]
-
-    def emoji(m):
-        shown = f":{m.group(1)}:"
-        back[shown] = m.group(0)
-        return shown
-    return _CUSTOM_EMOJI.sub(emoji, content), back
-
-
-def restore(text, back):
-    for shown in sorted(back, key=len, reverse=True):
-        text = text.replace(shown, back[shown])
-    return text
+def _keep_space(piece, out):
+    """조각 앞뒤 공백을 순화문에도 붙인다 (링크·멘션 옆 띄어쓰기 유지)."""
+    core = piece.strip()
+    lead, trail = piece[:piece.index(core)], piece[piece.index(core) + len(core):]
+    return lead + out.strip() + trail
 
 
 def webhook_username(name):
@@ -245,23 +239,19 @@ class RefineBot(discord.Client):
     async def process(self, messages):
         jobs, flat = [], []
         for m in messages:
-            text, back = protect(m.content,
-                                 [(u.id, u.display_name) for u in m.mentions],
-                                 [(r.id, r.name) for r in m.role_mentions],
-                                 [(c.id, c.name) for c in m.channel_mentions])
+            text = m.content
             pieces = split_text(text, self.cfg.get("max_chars", 200))
-            jobs.append((m, text, pieces, back))
-            flat += [p for p, _ in pieces if p.strip()]
+            jobs.append((m, text, pieces))
+            flat += [p.strip() for p, _ in pieces if p.strip()]
 
         t0 = time.perf_counter()
         decs = await asyncio.get_running_loop().run_in_executor(self.executor, self.mod.decide, flat) if flat else []
         elapsed = time.perf_counter() - t0
 
         it, tasks = iter(decs), []
-        for m, text, pieces, back in jobs:
+        for m, text, pieces in jobs:
             pd = [next(it) if p.strip() else None for p, _ in pieces]
             action, out = combine(pieces, pd)
-            out = restore(out, back)
             self._log(m, text, action, out, pd, elapsed)
             if action == "rewrite":
                 tasks.append(self.repost(m, out))

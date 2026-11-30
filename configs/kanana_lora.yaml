@@ -69,3 +69,5 @@ bot:                           # src/moderate.py (봇 판단). src/eval_moderate
   retry_samples: 4             # 한 번에 만드는 순화 후보 수. 통과한 후보 중 원문에 가장 가까운 것을 씀
   retry_temperature: 0.8
   retry_top_p: 0.95
+  block_padrip: true           # 패드립(부모 욕, lexicon 의 padrip)은 순화하지 않고 바로 삭제
+  minor_change_max: 3          # 욕 신호가 없는 문장을 모델이 이 글자 수 이하로만 고치면(오타·웃음) 그대로 둔다
