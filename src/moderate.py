@@ -92,7 +92,7 @@ class Moderator:
         for i, t in enumerate(texts):
             if self.block_padrip and find_padrip(t, self.padrip):
                 res[i] = Decision("block", t, "padrip", 0, 0.0)          # 순화해도 모욕하는 뜻이 남는다
-            elif not _HANGUL.search(t) and not find_profanity(t, self.terms):
+            elif not _HANGUL.search(t) and not find_profanity(t, self.terms) and not find_hidden(t, self.terms):
                 res[i] = Decision("pass", t, "no_text", 0, 100.0)        # ㅋㅋ, 이모지, 숫자만
             elif self.prefilter and not self._suspicious(t):
                 res[i] = Decision("pass", t, "prefilter_clean", 0, 100.0)
