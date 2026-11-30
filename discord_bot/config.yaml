@@ -15,5 +15,6 @@ batch_wait: 0.2         # 메시지가 몰리면 이 시간(초) 동안 모아�
 max_batch: 16
 check_edits: true       # 수정한 메시지도 다시 검사
 
-# 기록: 원문·순화문·판정을 discord_bot/logs/bot.jsonl 에 남긴다 (git 에 안 올라감). 테스트 서버에서만 켜 두기
-log_messages: true
+# 기록: 원문·순화문·판정을 discord_bot/logs/bot.jsonl 에 남긴다 (git 에 안 올라감).
+# 다른 사람의 서버 메시지까지 저장되니 기본은 끔. 내 테스트 서버에서 실패 사례를 모을 때만 true 로
+log_messages: false

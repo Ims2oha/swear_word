@@ -64,7 +64,7 @@ cp discord_bot/.env.example discord_bot/.env      # 열어서 DISCORD_TOKEN= 뒤
 
 ## 4. 기록 보기
 
-`config.yaml` 의 `log_messages: true` 면 `discord_bot/logs/bot.jsonl` 에 메시지마다 한 줄씩 남는다
+기본은 꺼져 있다. `config.yaml` 의 `log_messages: true` 로 바꾸면 `discord_bot/logs/bot.jsonl` 에 메시지마다 한 줄씩 남는다
 (원문, 보인 글, 판정, 사유, 모델 호출 수, 유사도). 잘못 순화하거나 지운 사례를 모아 다음 학습·수정에 쓴다.
 메시지 내용이 저장되니 테스트 서버에서만 켜 둔다. `logs/` 는 git 에 안 올라간다.
 
