@@ -1,0 +1,4 @@
+# 토큰, 서버별 설정, 메시지 기록은 올리지 않는다
+.env
+guild_settings.json
+logs/

@@ -1,0 +1,19 @@
+# 욕설 순화 디스코드 봇 설정. 경로는 프로젝트 루트(욕감지 봇/) 기준
+train_config: configs/kanana_lora.yaml     # 모델 이름·프롬프트·판단 설정(bot:)을 여기서 읽는다
+adapter: outputs/kanana-lora-run3/best     # 쓸 LoRA 어댑터 (3회차)
+device: auto                               # auto = GPU 있으면 cuda, 없으면 cpu
+
+# 화면에 보이는 문구
+notice_rewrite: "-# ⚠️ 비속어가 감지되었습니다! 순화된 메시지입니다"
+notice_block: "⚠️ {mention} 비속어가 감지되어 삭제되었습니다!"
+notice_block_seconds: 5                    # 삭제 안내를 몇 초 뒤에 지울지
+webhook_name: 순화봇                        # 채널마다 만드는 웹후크 이름
+
+# 처리
+max_chars: 200          # 이보다 긴 줄은 문장 단위로 나눠서 순화 (모델이 200자 이하로 학습됨)
+batch_wait: 0.2         # 메시지가 몰리면 이 시간(초) 동안 모아서 한 번에 모델에 넣는다
+max_batch: 16
+check_edits: true       # 수정한 메시지도 다시 검사
+
+# 기록: 원문·순화문·판정을 discord_bot/logs/bot.jsonl 에 남긴다 (git 에 안 올라감). 테스트 서버에서만 켜 두기
+log_messages: true
