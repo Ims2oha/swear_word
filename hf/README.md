@@ -3,6 +3,7 @@ license: cc-by-nc-4.0
 language:
 - ko
 base_model: kakaocorp/kanana-1.5-2.1b-instruct-2505
+base_model_relation: finetune
 library_name: transformers
 pipeline_tag: text-generation
 tags:

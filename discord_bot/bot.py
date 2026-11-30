@@ -138,6 +138,22 @@ def fit(text, extra_len, limit=2000):
     return text if len(text) <= room else text[:max(0, room - 1)] + "…"
 
 
+def snapshots(m):
+    """전달(Forward)된 메시지의 원본 사본들 (discord.py 2.5+). 없으면 빈 목록."""
+    return list(getattr(m, "message_snapshots", None) or [])
+
+
+def is_forward(m):
+    return not (m.content or "").strip() and bool(snapshots(m))
+
+
+def message_text(m):
+    """검사할 글. 전달된 메시지는 글이 content 가 아니라 원본 사본에 들어 있다."""
+    if (m.content or "").strip():
+        return m.content
+    return "\n".join(s.content for s in snapshots(m) if (getattr(s, "content", "") or "").strip())
+
+
 class GuildSettings:
     """서버별 설정 (켜기/끄기, 제외 채널). discord_bot/guild_settings.json 에 저장."""
     DEFAULT = {"enabled": True, "excluded": []}
@@ -193,7 +209,7 @@ class RefineBot(discord.Client):
     # ------------------------------------------------------------ 메시지 받기
 
     def should_check(self, m: discord.Message):
-        if m.guild is None or m.author.bot or m.webhook_id or not m.content.strip():
+        if m.guild is None or m.author.bot or m.webhook_id or not message_text(m).strip():
             return False
         if m.type not in (discord.MessageType.default, discord.MessageType.reply):
             return False
@@ -239,7 +255,7 @@ class RefineBot(discord.Client):
     async def process(self, messages):
         jobs, flat = [], []
         for m in messages:
-            text = m.content
+            text = message_text(m)
             pieces = split_text(text, self.cfg.get("max_chars", 200))
             jobs.append((m, text, pieces))
             flat += [p.strip() for p, _ in pieces if p.strip()]
@@ -266,7 +282,8 @@ class RefineBot(discord.Client):
     async def repost(self, m: discord.Message, text):
         """원본을 지우고 작성자 이름·프로필로 순화문을 다시 올린다."""
         files, files_failed = [], False
-        for a in m.attachments:                       # 지우기 전에 첨부파일을 받아 둔다
+        attachments = list(m.attachments) + [a for sn in snapshots(m) for a in (getattr(sn, "attachments", None) or [])]
+        for a in attachments:                         # 지우기 전에 첨부파일을 받아 둔다 (전달된 원본의 첨부 포함)
             try:
                 files.append(await a.to_file())
             except discord.HTTPException:
@@ -303,7 +320,9 @@ class RefineBot(discord.Client):
     def compose(self, m, text, files_failed=False):
         head, tail = "", "\n" + self.cfg["notice_rewrite"]
         ref = m.reference.resolved if m.reference else None
-        if isinstance(ref, discord.Message):          # 웹후크는 답장 형태로 못 올려서 답장 대상을 링크로 남긴다
+        if is_forward(m):                             # 웹후크는 '전달' 형태를 못 만들어서 표시만 붙인다
+            head = "-# ↪ 전달됨\n"
+        elif isinstance(ref, discord.Message):        # 웹후크는 답장 형태로 못 올려서 답장 대상을 링크로 남긴다
             head = f"-# ↪ [{ref.author.display_name}에게 답장]({ref.jump_url})\n"
         if files_failed:
             tail += "\n-# (첨부파일 일부를 다시 올리지 못했습니다)"
