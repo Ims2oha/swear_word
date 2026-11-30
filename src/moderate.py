@@ -43,6 +43,21 @@ def _same(a, b):
     return _NORM.sub("", a) == _NORM.sub("", b)
 
 
+# 된소리·거센소리 초성 -> 예사소리 (ㄲ ㄸ ㅃ ㅆ ㅉ ㅋ ㅌ ㅍ ㅊ -> ㄱ ㄷ ㅂ ㅅ ㅈ ㄱ ㄷ ㅂ ㅈ). 초성 번호 기준
+_SOFT = {1: 0, 4: 3, 8: 7, 10: 9, 13: 12, 15: 0, 16: 3, 17: 7, 14: 12}
+
+
+def _soften(t):
+    """소리만 약하게 바꾼 '가짜 순화'를 알아보려고 초성을 예사소리로 (씨봉련 -> 시봉련, 씨빨 -> 시발)."""
+    out = []
+    for c in t:
+        o = ord(c) - 0xAC00
+        if 0 <= o < 11172 and o // 588 in _SOFT:
+            c = chr(0xAC00 + _SOFT[o // 588] * 588 + o % 588)
+        out.append(c)
+    return "".join(out)
+
+
 def changed_chars(a, b):
     """띄어쓰기·문장부호·낱자모·반복 글자를 뺀 뒤 바뀐 글자 수 (ㅋㅋㅋ->ㅋㅋ 는 0, 엌 ㅐ할->어케 할 은 2)."""
     x, y = (_REPEAT.sub(r"\1", _LIGHT.sub("", t)) for t in (a, b))
@@ -174,6 +189,10 @@ class Moderator:
         hidden: 원문에 변형으로 숨은 욕이 있었음 -> 순화문도 변형을 정리해서 욕이 남았는지 본다"""
         sim = sacrebleu.sentence_chrf(out, [strip_profanity(text, self.terms) or text]).score
         if find_profanity(out, self.residual_terms) or (hidden and find_hidden(out, self.residual_terms)):
+            return "residual", sim
+        # 욕이 있던 문장을 된소리·거센소리만 바꿔 놓은 건 순화가 아니다 (씨봉련 -> 시봉련)
+        if not _same(out, text) and _same(_soften(out), _soften(text)) and (
+                hidden or find_profanity(text, self.terms)):
             return "residual", sim
         if _same(out, text):
             return "unchanged", sim
