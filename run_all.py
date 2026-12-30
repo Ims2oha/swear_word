@@ -100,8 +100,10 @@ def main():
     run([PY, "-m", "pip", "install", "-q", "-r", "requirements.txt"])
 
     step("4/5 데이터 준비")
-    if (ROOT / "data/processed/train.jsonl").exists():
-        print("data/processed 이미 있음, 건너뜀 (다시 만들려면 data 폴더 삭제)")
+    processed = ROOT / "data/processed"
+    required_splits = ("train.jsonl", "valid.jsonl", "test.jsonl")
+    if all((processed / name).is_file() for name in required_splits):
+        print("data/processed 의 train/valid/test 가 모두 있음, 건너뜀 (다시 만들려면 data 폴더 삭제)")
     else:
         run([PY, "src/prepare_data.py"])
 
