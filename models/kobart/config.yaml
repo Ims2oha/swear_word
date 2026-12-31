@@ -1,0 +1,22 @@
+# KoBART base v2 (BART, 인코더-디코더)
+extends: ../../configs/kanana_lora.yaml
+
+model:
+  name: gogamza/kobart-base-v2
+  revision: f5899cc556216353e23ee36b66fad52b902066c5
+  arch: seq2seq
+  prompt_format: plain
+  prompt: "{text}"
+  add_bos: true
+  restore_jamo: true
+  keep_added_tokens: true            # ㅠㅠ, ㅜㅜ 가 특수 토큰으로 등록돼 있어 출력에서 지워지지 않게
+
+lora:
+  target_modules: [q_proj, k_proj, v_proj, out_proj, fc1, fc2]
+
+train:                               # 문장 변환을 배운 적 없는 작은 모델이라 더 크게, 오래 학습한다. valid 로 조정할 출발값
+  output_dir: outputs/compare/kobart
+  lr: 1.0e-3
+  epochs: 10
+  batch_size: 32
+  grad_accum: 1

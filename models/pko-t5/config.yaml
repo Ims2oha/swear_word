@@ -1,0 +1,22 @@
+# pko-t5 base (T5 v1.1, 인코더-디코더). 다른 크기는 name 과 revision 을 바꾼다 (paust/pko-t5-small, -large).
+extends: ../../configs/kanana_lora.yaml
+
+model:
+  name: paust/pko-t5-base
+  revision: 90c817cd0e37b5cebf0a5869187e30b9998b82ef
+  arch: seq2seq
+  prompt_format: plain
+  prompt: "{text}"
+  raw_tokenizer: true
+  restore_jamo: true
+  no_fp16: true                      # T5 는 fp16 에서 NaN 이 난다. bf16 이 안 되는 GPU 면 fp32 로 학습한다
+
+lora:
+  target_modules: [q, k, v, o, wi_0, wi_1, wo]
+
+train:                               # 문장 변환을 배운 적 없는 작은 모델이라 더 크게, 오래 학습한다. valid 로 조정할 출발값
+  output_dir: outputs/compare/pko-t5
+  lr: 1.0e-3
+  epochs: 10
+  batch_size: 32
+  grad_accum: 1

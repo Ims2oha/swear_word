@@ -3,9 +3,8 @@ import argparse
 import sys
 
 import torch
-import yaml
 
-from common import ROOT
+from common import ROOT, load_config
 from llm_common import load_for_inference, rewrite
 
 sys.stdout.reconfigure(encoding="utf-8")
@@ -18,7 +17,7 @@ def main():
     ap.add_argument("--config", default=str(ROOT / "configs" / "kanana_lora.yaml"))
     args = ap.parse_args()
 
-    cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
+    cfg = load_config(args.config)
     device = "cuda" if torch.cuda.is_available() else "cpu"
     model, tok = load_for_inference(cfg, args.adapter, device)
 

@@ -1,0 +1,13 @@
+# Kanana-2 1.3B Base. 모델 저장소의 코드를 실행하므로(trust_remote_code) revision 을 고정한다.
+extends: ../../configs/kanana_lora.yaml
+
+model:
+  name: kakaocorp/kanana-2-1.3b-base
+  revision: e9ffedf7b713530ae6a0c94ea32538d75e8524e1
+  trust_remote_code: true
+  prompt_format: plain
+  add_bos: true
+  prompt: "### 원문\n{text}\n### 순화문\n"
+
+train:
+  output_dir: outputs/compare/kanana-2-1.3b

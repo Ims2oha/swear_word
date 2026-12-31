@@ -1,7 +1,7 @@
-"""Kanana-1.5-2.1B + LoRA 순화 학습.
+"""베이스 모델 + LoRA 순화 학습. 모델은 config 로 고른다 (후보 비교는 models/*/config.yaml).
 
 python src/train.py [--config configs/kanana_lora.yaml] [--max_steps 30] [--max_samples 200] [--resume]
-결과: outputs/kanana-lora/best/ (LoRA 어댑터 + 토크나이저, 수십 MB)
+결과: {train.output_dir}/best/ (LoRA 어댑터 + 토크나이저, 수십 MB), run_info.json (쓴 데이터 지문과 설정)
 """
 import argparse
 import json
@@ -10,14 +10,13 @@ import random
 from pathlib import Path
 
 import torch
-import yaml
 from peft import LoraConfig, get_peft_model
 from torch.utils.data import Dataset
 from transformers import EarlyStoppingCallback, Trainer, TrainingArguments, set_seed
 from transformers.trainer_utils import get_last_checkpoint
 
-from common import ROOT, read_jsonl
-from llm_common import encode_example, load_base, load_tokenizer, pick_dtype
+from common import ROOT, data_hash, load_config, read_jsonl
+from llm_common import check_cache, encode_example, is_seq2seq, load_base, load_model_tokenizer, pick_dtype
 
 
 class LMDataset(Dataset):
@@ -32,12 +31,19 @@ class LMDataset(Dataset):
         return {"input_ids": ids, "labels": labels}
 
 
+def run_info(cfg):
+    """이 학습이 무엇으로 돌았는지. 이어서 학습하거나 결과를 비교할 때 같은 조건인지 확인한다."""
+    return {"data_hash": data_hash(cfg), "seed": cfg["seed"], "model": cfg["model"], "lora": cfg["lora"],
+            "train": cfg["train"]}
+
+
 def make_collate(pad_id):
     def collate(batch):
         w = max(len(b["input_ids"]) for b in batch)
+        lw = max(len(b["labels"]) for b in batch)      # causal 은 w 와 같고, seq2seq 는 정답 길이가 따로다
         ids = [b["input_ids"] + [pad_id] * (w - len(b["input_ids"])) for b in batch]
         mask = [[1] * len(b["input_ids"]) + [0] * (w - len(b["input_ids"])) for b in batch]
-        lab = [b["labels"] + [-100] * (w - len(b["labels"])) for b in batch]
+        lab = [b["labels"] + [-100] * (lw - len(b["labels"])) for b in batch]
         return {"input_ids": torch.tensor(ids), "attention_mask": torch.tensor(mask),
                 "labels": torch.tensor(lab)}
     return collate
@@ -52,10 +58,17 @@ def main():
     ap.add_argument("--resume", action="store_true", help="마지막 체크포인트에서 이어서 학습")
     args = ap.parse_args()
 
-    cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
+    cfg = load_config(args.config)
     m, l, t = cfg["model"], cfg["lora"], cfg["train"]
     out = Path(args.output_dir) if args.output_dir else ROOT / t["output_dir"]
     set_seed(cfg["seed"])
+
+    info, info_path = run_info(cfg), out / "run_info.json"
+    if args.resume and info_path.exists():
+        if json.loads(info_path.read_text(encoding="utf-8")) != info:
+            raise SystemExit(f"데이터나 설정이 {info_path} 때와 달라서 이어서 학습할 수 없다. {out} 을 옮기거나 지우고 처음부터 학습한다.")
+    out.mkdir(parents=True, exist_ok=True)
+    info_path.write_text(json.dumps(info, ensure_ascii=False, indent=2), encoding="utf-8")
 
     proc = ROOT / cfg["data"]["processed_dir"]
     rows = {s: read_jsonl(proc / f"{s}.jsonl") for s in ("train", "valid")}
@@ -63,18 +76,23 @@ def main():
         rng = random.Random(cfg["seed"])
         rows = {s: rng.sample(r, min(len(r), args.max_samples)) for s, r in rows.items()}
 
-    tok = load_tokenizer(m["name"], m["trust_remote_code"])
+    tok = load_model_tokenizer(m)
     train_ds, valid_ds = LMDataset(rows["train"], tok, m), LMDataset(rows["valid"], tok, m)
 
     dtype = pick_dtype(t["precision"])
+    if m.get("no_fp16") and dtype == torch.float16:      # T5 는 fp16 에서 값이 넘쳐 NaN 이 난다
+        dtype = torch.float32
     print(f"dtype={dtype}, train={len(train_ds)}, valid={len(valid_ds)}")
     model = load_base(m, dtype)
+    if m["trust_remote_code"]:      # 생성이 망가지는 버전 조합이면 몇 시간 학습하기 전에 멈춘다
+        device = "cuda" if torch.cuda.is_available() else "cpu"
+        check_cache(model.to(device), tok, m, device)
     model.config.use_cache = False
     model.gradient_checkpointing_enable(gradient_checkpointing_kwargs={"use_reentrant": False})
     model.enable_input_require_grads()
     model = get_peft_model(model, LoraConfig(
         r=l["r"], lora_alpha=l["alpha"], lora_dropout=l["dropout"],
-        target_modules=l["target_modules"], bias="none", task_type="CAUSAL_LM"))
+        target_modules=l["target_modules"], bias="none", task_type="SEQ_2_SEQ_LM" if is_seq2seq(m) else "CAUSAL_LM"))
     model.print_trainable_parameters()
 
     eff_bs = t["batch_size"] * t["grad_accum"]

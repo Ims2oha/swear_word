@@ -1,0 +1,15 @@
+# Qwen3.5 2B Base. 이미지 부분은 빼고 텍스트 모델만 불러온다.
+extends: ../../configs/kanana_lora.yaml
+
+model:
+  name: Qwen/Qwen3.5-2B-Base
+  revision: b1485b2fa6dfa1287294f269f5fb618e03d52d7c
+  prompt_format: plain
+  prompt: "### 원문\n{text}\n### 순화문\n"
+
+lora:
+  # 24층 중 18층이 linear attention 이라 이름이 다르다 (in_proj_*, out_proj). 빼면 그 층의 어텐션이 학습되지 않는다
+  target_modules: [q_proj, k_proj, v_proj, o_proj, in_proj_qkv, in_proj_z, out_proj, gate_proj, up_proj, down_proj]
+
+train:
+  output_dir: outputs/compare/qwen3.5-2b

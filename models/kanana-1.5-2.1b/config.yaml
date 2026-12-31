@@ -1,0 +1,6 @@
+# 기준 모델: 지금 봇이 쓰는 Kanana-1.5 2.1B Instruct. 새 데이터로 다시 학습해 후보와 비교한다.
+# 설정은 그대로 두고 결과 폴더만 따로 쓴다 (봇이 쓰는 outputs/kanana-lora* 를 덮어쓰지 않게).
+extends: ../../configs/kanana_lora.yaml
+
+train:
+  output_dir: outputs/compare/kanana-1.5-2.1b

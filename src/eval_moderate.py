@@ -16,9 +16,8 @@ import sys
 from collections import Counter
 
 import torch
-import yaml
 
-from common import ROOT, read_jsonl
+from common import ROOT, load_config, read_jsonl
 from evaluate import TYPES
 from llm_common import load_for_inference
 from moderate import Moderator
@@ -53,7 +52,7 @@ def main():
     ap.add_argument("--min_similarity", type=float, default=None)
     args = ap.parse_args()
 
-    cfg = yaml.safe_load(open(args.config, encoding="utf-8"))
+    cfg = load_config(args.config)
     rows = read_jsonl(ROOT / cfg["data"]["processed_dir"] / f"{args.split}.jsonl")
     if args.max_samples:
         rows = rows[: args.max_samples]

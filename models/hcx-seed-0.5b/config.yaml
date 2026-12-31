@@ -1,0 +1,10 @@
+# HCX SEED 0.5B (Instruct, Llama 구조). 0.5B Base 는 공개돼 있지 않아 Instruct 를 쓴다.
+# 여기 없는 값(데이터, 시드, 평가, 봇 설정, chat 지시문)은 아래 파일을 그대로 쓴다.
+extends: ../../configs/kanana_lora.yaml
+
+model:
+  name: naver-hyperclovax/HyperCLOVAX-SEED-Text-Instruct-0.5B
+  revision: 3da5046fb0195d14f2497de198136987d35fd644
+
+train:
+  output_dir: outputs/compare/hcx-seed-0.5b
